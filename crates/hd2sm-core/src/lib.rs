@@ -13,6 +13,8 @@
 //! - [`doctor`] — `doctor` check results and the hosts-file check (§14).
 //! - [`maplist`] — `mpmaplist.txt` reader for the per-instance map catalogue (§8.2).
 //! - [`maplist_check`] — checking an edited `mpmaplist.txt` by the game's own reading rules (§8.5).
+//! - [`map_tables`] — OpenHD2's changes of that list, `maps.toml`; [`load_order`] and [`dta`] — where the
+//!   mods' are: the order of the archives in its `Mods` folder, and reading a file out of one (§8.6).
 //! - [`metrics`] — metric points, recent history and minute / quarter-hour rollups (§5.5).
 //! - [`bans`] — global and per-server bans by name and/or IP with expiry, the matcher, kick messages,
 //!   legacy ban list entries (§7).
@@ -44,10 +46,13 @@ pub mod config;
 pub mod console;
 pub mod diff;
 pub mod doctor;
+pub mod dta;
 pub mod host;
 pub mod instance;
 pub mod legacy;
+pub mod load_order;
 pub mod management;
+pub mod map_tables;
 pub mod maplist;
 pub mod maplist_check;
 pub mod metrics;

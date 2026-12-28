@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::map_tables::ERRORS_LOG;
 use crate::model::ExeKind;
 
 /// Longest base install name.
@@ -33,12 +34,13 @@ pub const MANIFEST_FILE: &str = "instance.json";
 pub const MANIFEST_FORMAT: u32 = 1;
 
 /// Files a server writes in its game folder while it runs (spike S2 and the live checks): its log, its
-/// settings file (which holds the join password and is left behind when the server is killed), and
-/// hd2sm's start script. Only top-level files count; the comparison ignores case.
+/// settings file (which holds the join password and is left behind when the server is killed), hd2sm's
+/// start script, and OpenHD2's logs of its mods and of what is wrong in its tables. But for those two only
+/// top-level files count; the comparison ignores case.
 pub fn is_runtime_file(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     if lower.contains('/') {
-        return false;
+        return lower == "mods/mods.log" || path.eq_ignore_ascii_case(ERRORS_LOG);
     }
     lower == "log.txt"
         || lower == crate::script::START_SCRIPT_FILE
@@ -425,11 +427,16 @@ mod tests {
             "hd2sm_start.txt",
             "XDServer_11101.txt",
             "xdserver_.txt",
+            "Mods/mods.log",
+            "tables/openhd2/Errors.log",
         ] {
             assert!(is_runtime_file(path), "{path}");
         }
         for path in [
             "maps/log.txt",
+            "Mods/load_order.txt",
+            "Tables/OpenHD2/maps.toml",
+            "errors.log",
             "mpmaplist.txt",
             "XDServer_11101.cfg",
             "logs.txt",

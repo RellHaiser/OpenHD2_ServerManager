@@ -16,6 +16,24 @@
   {% for w in list.map_warnings %}<p class="notice warn">{{ w }}</p>{% endfor %}
 </section>
 
+{% if let Some(tables) = list.tables %}
+<section class="panel">
+  <h2>Changed by OpenHD2's tables</h2>
+  <p>After this list the server reads <span class="mono">Tables\OpenHD2\maps.toml</span>. It has one from: {{ tables.from.join(", ") }}.{% if tables.changes.is_empty() %} They add no maps and take none out.{% endif %}</p>
+  {% if !tables.changes.is_empty() %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Style</th><th>Added</th><th>Taken out</th></tr></thead>
+    <tbody>
+    {% for c in tables.changes %}<tr><td>{{ c.style }}</td><td>{{ c.added.join(", ") }}</td><td>{{ c.taken_out.join(", ") }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  <p class="hint">They can also change what a map allows. They come with the server's mods and are not changed here. OpenHD2 reads them from version 1.14 on; its 1.12-compatible version does not.</p>
+</section>
+{% endif %}
+
 {% if !list.changes.is_empty() %}
 <section class="panel">
   <h2>Compared with {{ inherited_from }}</h2>

@@ -11,13 +11,12 @@ use std::path::Path;
 
 use hd2sm_core::console::{MapName, SessionName};
 use hd2sm_core::instance::{BaseInstall, INSTANCE_GAME_DIR};
-use hd2sm_core::maplist::parse_mpmaplist;
 use hd2sm_core::model::{ExeKind, GamePort, Profile, Style};
-use hd2sm_core::text::decode_cp1252;
 use hd2sm_store::{NewServer, ServerRecord, Store, StoreError};
 use jiff::Timestamp;
 
 use crate::instances::{Builder, read_manifest, same_or_inside};
+use crate::maps;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LifecycleError {
@@ -88,9 +87,9 @@ pub fn check_host_ports(port: GamePort) -> Result<(), LifecycleError> {
 }
 
 /// The first profile: the server's name as the session name (the template's when the game cannot show
-/// it), Objectives, and the first Objectives map of the base's `mpmaplist.txt` (else Alps3). Also says
-/// what it had to choose.
-pub fn first_profile(name: &str, base: &Path) -> (Profile, Vec<String>) {
+/// it), Objectives, and the first Objectives map that `exe` has in the base (else Alps3). Also says what
+/// it had to choose.
+pub fn first_profile(name: &str, base: &Path, exe: ExeKind) -> (Profile, Vec<String>) {
     let mut notes = Vec::new();
     let session = SessionName::new(name.trim()).unwrap_or_else(|_| {
         notes.push(format!(
@@ -99,15 +98,12 @@ pub fn first_profile(name: &str, base: &Path) -> (Profile, Vec<String>) {
         ));
         SessionName::new("My HD2 server").unwrap_or_else(|_| unreachable!("a valid name"))
     });
-    let map = std::fs::read(base.join("mpmaplist.txt"))
-        .ok()
-        .map(|bytes| parse_mpmaplist(&decode_cp1252(&bytes)))
-        .and_then(|catalog| {
-            catalog
-                .maps(Style::Objectives)
-                .iter()
-                .find_map(|m| m.map_name().ok())
-        });
+    let map = maps::read(base, exe).and_then(|maps| {
+        maps.catalog
+            .maps(Style::Objectives)
+            .iter()
+            .find_map(|m| m.map_name().ok())
+    });
     let map = map.unwrap_or_else(|| {
         notes.push(
             "the base install's mpmaplist.txt lists no Objectives map: the rotation has Alps3 until you \
@@ -155,7 +151,7 @@ pub async fn create_server(
             StoreError::Invalid(text) => LifecycleError::Invalid(text),
             other => other.into(),
         })?;
-    let (profile, notes) = first_profile(&request.name, &base.path);
+    let (profile, notes) = first_profile(&request.name, &base.path, exe);
     let rest = async {
         store
             .set_instance_plan(record.id, base.id, Vec::new(), now)
@@ -228,14 +224,14 @@ mod tests {
             r#"<GAMESTYLE type="hd2multiplayer"><MAP name="Brest"></MAP></GAMESTYLE>"#,
         )
         .unwrap();
-        let (profile, notes) = first_profile("Friday Ops", dir.path());
+        let (profile, notes) = first_profile("Friday Ops", dir.path(), ExeKind::SabreSquadron);
         assert_eq!(profile.session_name.as_str(), "Friday Ops");
         assert_eq!(profile.style, Style::Objectives);
         assert_eq!(profile.rotation.len(), 1);
         assert!(notes.is_empty(), "{notes:?}");
 
         let empty = tempfile::tempdir().unwrap();
-        let (profile, notes) = first_profile("Friday Ops", empty.path());
+        let (profile, notes) = first_profile("Friday Ops", empty.path(), ExeKind::SabreSquadron);
         assert_eq!(profile.rotation[0].as_str(), "Alps3");
         assert_eq!(notes.len(), 1);
     }

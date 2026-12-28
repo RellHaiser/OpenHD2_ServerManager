@@ -39,6 +39,10 @@ impl MapCatalog {
         self.styles.get(&style).map_or(&[], Vec::as_slice)
     }
 
+    pub(crate) fn maps_mut(&mut self, style: Style) -> &mut Vec<CatalogMap> {
+        self.styles.entry(style).or_default()
+    }
+
     /// Map names are compared without regard to case (they name folders on Windows).
     pub fn contains(&self, style: Style, name: &str) -> bool {
         self.maps(style)

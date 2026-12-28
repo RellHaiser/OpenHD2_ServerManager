@@ -6,7 +6,10 @@ use hd2sm_core::console::{
     ASAY_MAX_LEN, Keyword, MAX_TYPED_LINE_LEN, asay_line, parse_hosting_line, split_asay,
     vet_admin_line,
 };
+use hd2sm_core::dta;
 use hd2sm_core::legacy::{servermanager, spectre};
+use hd2sm_core::load_order::{LoadOrder, Place};
+use hd2sm_core::map_tables::MapTable;
 use hd2sm_core::maplist::parse_mpmaplist;
 use hd2sm_core::mods::check_entry_path;
 use hd2sm_core::public::{Part, paragraphs};
@@ -140,6 +143,89 @@ fn map_lists_from_anything() {
             catalog.total_maps() <= bytes.len(),
             "no more maps than bytes"
         );
+    }
+}
+
+/// A mod's archive, its table and the order file are all the work of strangers.
+#[test]
+fn mod_archives_from_anything() {
+    let mut rng = Rng(0x5eed_0006);
+    let seed = include_bytes!("../../hd2sm-web/tests/fixtures/village_mod.bin");
+    let name = "tables/openhd2/MAPS.toml";
+    let read = |bytes: &[u8]| dta::read_file(&mut std::io::Cursor::new(bytes), name, 4096);
+    assert!(read(seed).unwrap().is_some());
+    for round in 0..ROUNDS {
+        let bytes = if round % 4 == 0 {
+            let len = rng.below(400);
+            rng.bytes(len)
+        } else {
+            rng.mutate(seed)
+        };
+        if let Ok(Some(file)) = read(&bytes) {
+            assert!(file.len() <= 4096, "no more than was asked for");
+        }
+    }
+}
+
+#[test]
+fn map_tables_from_anything() {
+    let mut rng = Rng(0x5eed_0007);
+    let seed = b"[deathmatch.\"My Map\"]\ndirectory = \"MyMap_mp\"\nlike = \"Alps3\"\n\
+        [objectives.Alps3]\npresent = false\n[occupation]\nFort = {directory = \"F\"}\n\
+        [every_map.items]\n600 = [1, 20]\n";
+    for _ in 0..ROUNDS {
+        let mut catalog = parse_mpmaplist(
+            "<GAMESTYLE type=\"hd2multiplayer\"><MAP name=\"Alps3\" dir=\"a\"/></GAMESTYLE>",
+        );
+        let tables = [rng.mutate(seed), rng.mutate(seed)];
+        let bytes = tables.iter().map(Vec::len).sum::<usize>();
+        catalog.change(
+            tables
+                .iter()
+                .map(|table| MapTable::parse(table, "a table"))
+                .collect(),
+        );
+        assert!(
+            catalog.total_maps() <= bytes + 1,
+            "one of the list, and no more than the tables have bytes: {tables:?}"
+        );
+    }
+}
+
+#[test]
+fn load_orders_from_anything() {
+    let mut rng = Rng(0x5eed_0008);
+    let pieces = [
+        "a",
+        "b.dta",
+        "+",
+        "-",
+        "\n",
+        "\r\n",
+        "#",
+        "prefer_archives",
+        "=",
+        "yes",
+    ];
+    for _ in 0..ROUNDS {
+        let text = rng.text(&pieces, 24);
+        let found = ["a.dta".to_owned(), "B.DTA".to_owned(), "c.dta".to_owned()];
+        let places = LoadOrder::parse(&text).places(found.to_vec());
+        assert_eq!(
+            places
+                .iter()
+                .filter(|place| **place == Place::Loose)
+                .count(),
+            1,
+            "{text:?}"
+        );
+        for name in &found {
+            let times = places
+                .iter()
+                .filter(|place| matches!(place, Place::Archive(archive) if archive == name))
+                .count();
+            assert!(times <= 1, "{name} is mounted {times} times: {text:?}");
+        }
     }
 }
 

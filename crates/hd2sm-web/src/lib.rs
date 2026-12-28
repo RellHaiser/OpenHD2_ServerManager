@@ -32,6 +32,7 @@ pub mod jobs;
 pub mod lifecycle;
 pub mod listener;
 pub mod live;
+pub mod maps;
 pub mod mods;
 mod pages;
 pub mod prometheus;
