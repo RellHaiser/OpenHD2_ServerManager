@@ -4,6 +4,7 @@
 mod common;
 
 use common::{Rig, Session};
+use hd2sm_core::model::ExeKind;
 use hd2sm_core::rbac::Assignment;
 use serde_json::{Value, json};
 
@@ -397,6 +398,113 @@ async fn maps_come_from_mpmaplist() {
     assert!(
         issues.contains("Coop1 is not listed for Objectives"),
         "{issues}"
+    );
+}
+
+/// OpenHD2's server also has the maps of its mods, which hd2sm offers, checks rotations against and
+/// shows with the map list. The official servers have none of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn openhd2s_maps_come_from_its_mods_too() {
+    const MAPS: &str = "/admin/api/servers/alpha/maps";
+    const LIST: &str = "/admin/api/servers/alpha/map-list";
+    let rig = Rig::relaxed().await;
+    let me = admin(&rig).await;
+    let main = rig.add_profile(rig.alpha, "Main").await;
+    let profile = format!("/admin/api/servers/alpha/profiles/{main}");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("mpmaplist.txt"),
+        "<GAMESTYLE type=\"hd2multiplayer\"><MAP name=\"Alps3\" dir=\"a\"/><MAP name=\"Hanger\" dir=\"h\"/></GAMESTYLE>",
+    )
+    .unwrap();
+    std::fs::create_dir(dir.path().join("Mods")).unwrap();
+    std::fs::write(
+        dir.path().join("Mods").join("Village.dta"),
+        include_bytes!("fixtures/village_mod.bin"),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("Mods").join("Broken.dta"), "no archive").unwrap();
+    let set_exe = async |exe: ExeKind| {
+        let mut alpha = rig.store().server(rig.alpha).await.unwrap();
+        alpha.settings.game_dir = dir.path().to_path_buf();
+        alpha.settings.exe = exe;
+        rig.store()
+            .update_server(rig.alpha, alpha.settings)
+            .await
+            .unwrap();
+    };
+    let rotation = json!({ "rotation": ["Alps3", "My Village", "Hanger"] });
+
+    #[cfg(windows)]
+    {
+        set_exe(ExeKind::SabreSquadron).await;
+        let maps = rig.call("GET", MAPS, Some(&me), None).await.json;
+        assert_eq!(maps["styles"]["objectives"], json!(["Alps3", "Hanger"]));
+        let list = rig.call("GET", LIST, Some(&me), None).await.json;
+        assert_eq!(list["tables"], serde_json::Value::Null);
+        assert_eq!(list["map_warnings"], json!([]));
+        let saved = rig
+            .call("PUT", &profile, Some(&me), Some(rotation.clone()))
+            .await;
+        assert_eq!(saved.status, 200, "{}", saved.json);
+        let issues = saved.json["issues"].to_string();
+        assert!(
+            issues.contains("My Village is not listed for Objectives in mpmaplist.txt"),
+            "{issues}"
+        );
+    }
+
+    set_exe(if cfg!(windows) {
+        ExeKind::OpenHd2
+    } else {
+        ExeKind::SabreSquadron
+    })
+    .await;
+    let maps = rig.call("GET", MAPS, Some(&me), None).await.json;
+    assert_eq!(maps["styles"]["objectives"], json!(["Alps3", "My Village"]));
+    let saved = rig.call("PUT", &profile, Some(&me), Some(rotation)).await;
+    assert_eq!(saved.status, 200, "{}", saved.json);
+    let issues = saved.json["issues"].to_string();
+    assert!(!issues.contains("My Village"), "{issues}");
+    assert!(
+        issues.contains(
+            "Hanger is not listed for Objectives in mpmaplist.txt or the mods' maps.toml"
+        ),
+        "{issues}"
+    );
+
+    let list = rig.call("GET", LIST, Some(&me), None).await.json;
+    assert_eq!(
+        list["tables"],
+        json!({
+            "from": ["Village.dta"],
+            "changes": [{ "style": "Objectives", "added": ["My Village"], "taken_out": ["Hanger"] }],
+        })
+    );
+    let warnings = list["map_warnings"].to_string();
+    assert!(warnings.contains("Mods/Broken.dta"), "{warnings}");
+    assert!(warnings.contains("Hanger"), "{warnings}");
+    assert!(!warnings.contains("My Village"), "{warnings}");
+    let (status, page) = rig
+        .raw("GET", "/admin/servers/alpha/map-list", Some(&me))
+        .await;
+    assert_eq!(status, 200);
+    for needle in [
+        "It has one from: Village.dta.",
+        "<td>Objectives</td><td>My Village</td><td>Hanger</td>",
+    ] {
+        assert!(page.contains(needle), "{needle} missing");
+    }
+    let (_, page) = rig
+        .raw(
+            "GET",
+            &format!("/admin/servers/alpha/profiles/{main}"),
+            Some(&me),
+        )
+        .await;
+    assert!(
+        page.contains("name=\"rotation\" value=\"My Village\" data-array"),
+        "a name with a space goes through the editor"
     );
 }
 

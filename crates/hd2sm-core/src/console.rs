@@ -596,8 +596,6 @@ pub enum ValueError {
     BadChar(char),
     #[error("must not contain '\"'")]
     Quote,
-    #[error("must not contain spaces")]
-    Space,
     #[error("must not start or end with a space")]
     EdgeSpace,
     #[error("must not start with a digit or '-' (the server would read a number)")]
@@ -610,8 +608,8 @@ pub enum ValueError {
 enum Form {
     /// Typed in quotes: spaces allowed.
     Quoted,
-    /// Typed bare: one token.
-    Bare,
+    /// A map's name: typed bare, or in quotes when it has a space ([`map_token`]).
+    Map,
 }
 
 fn check_value(value: &str, max: usize, form: Form) -> Result<(), ValueError> {
@@ -625,15 +623,17 @@ fn check_value(value: &str, max: usize, form: Form) -> Result<(), ValueError> {
         if c == '"' {
             return Err(ValueError::Quote);
         }
-        if c == ' ' && matches!(form, Form::Bare) {
-            return Err(ValueError::Space);
-        }
         // A map name becomes a printf-style format inside the server (`mapname`): `%` would read or
         // write memory there (security review D1).
-        if c == '%' && matches!(form, Form::Bare) {
+        if c == '%' && matches!(form, Form::Map) {
             return Err(ValueError::BadChar(c));
         }
     }
+    // (The quotes take their place in the line.)
+    let max = match form {
+        Form::Map if value.contains(' ') => max - 2,
+        _ => max,
+    };
     if value.len() > max {
         return Err(ValueError::TooLong { max });
     }
@@ -643,7 +643,7 @@ fn check_value(value: &str, max: usize, form: Form) -> Result<(), ValueError> {
     if first.is_ascii_digit() || first == '-' {
         return Err(ValueError::LeadingNumber);
     }
-    if first == '>' && matches!(form, Form::Bare) {
+    if first == '>' && matches!(form, Form::Map) {
         return Err(ValueError::LeadingSeparator);
     }
     Ok(())
@@ -703,11 +703,12 @@ console_value!(
     form = Form::Quoted
 );
 console_value!(
-    /// A map as named in `mpmaplist.txt`; typed bare after `mapname` / `removemap`.
+    /// A map as named in `mpmaplist.txt` or OpenHD2's `maps.toml`; typed after `mapname` / `removemap`,
+    /// in quotes when it has a space.
     MapName,
     longest_line = "removemap ",
     line_limit = MAX_TYPED_LINE_LEN,
-    form = Form::Bare
+    form = Form::Map
 );
 console_value!(
     /// A player name typed in quotes after `kickplayer` (only when the slot number is unknown). Longer
@@ -717,6 +718,15 @@ console_value!(
     line_limit = MAX_TYPED_LINE_LEN,
     form = Form::Quoted
 );
+
+/// The name as one word for the server's token reader.
+fn map_token(map: &MapName) -> String {
+    if map.as_str().contains(' ') {
+        format!("\"{map}\"")
+    } else {
+        map.to_string()
+    }
+}
 
 impl fmt::Debug for SessionName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -914,8 +924,8 @@ impl ConsoleCmd {
             Self::Set(setting, value) => format!("{} {value}", setting.keyword().name()),
             Self::Password(password) => format!("password \"{}\"", password.as_str()),
             Self::AdminPass(password) => format!("adminpass \"{}\"", password.as_str()),
-            Self::AddMap(map) => format!("mapname {}", map.as_str()),
-            Self::RemoveMap(map) => format!("removemap {}", map.as_str()),
+            Self::AddMap(map) => format!("mapname {}", map_token(map)),
+            Self::RemoveMap(map) => format!("removemap {}", map_token(map)),
             Self::Asay(text) => format!("asay {}", text.as_str()),
             Self::KickSlot(slot) => format!("kickplayer {slot}"),
             Self::KickName(name) => format!("kickplayer \"{}\"", name.as_str()),
@@ -1120,7 +1130,12 @@ mod tests {
             Err(ValueError::TooLong { max: 85 })
         );
         assert!(MapName::new("Br(Silent-Op)").is_ok());
-        assert_eq!(MapName::new("Two words"), Err(ValueError::Space));
+        assert!(MapName::new("Two words").is_ok());
+        assert_eq!(MapName::new("Two words "), Err(ValueError::EdgeSpace));
+        assert_eq!(MapName::MAX_LEN, 39);
+        assert!(MapName::new("m".repeat(39)).is_ok());
+        let long = format!("two {}", "m".repeat(34));
+        assert_eq!(MapName::new(long), Err(ValueError::TooLong { max: 37 }));
         assert_eq!(MapName::new(">x"), Err(ValueError::LeadingSeparator));
         assert_eq!(MapName::new("a%n"), Err(ValueError::BadChar('%')));
         assert_eq!(MapName::new("3rdMap"), Err(ValueError::LeadingNumber));
@@ -1163,6 +1178,9 @@ mod tests {
             ConsoleCmd::AdminPass(Password::new("p".repeat(Password::MAX_LEN)).unwrap()),
             ConsoleCmd::AddMap(MapName::new("m".repeat(MapName::MAX_LEN)).unwrap()),
             ConsoleCmd::RemoveMap(MapName::new("m".repeat(MapName::MAX_LEN)).unwrap()),
+            ConsoleCmd::RemoveMap(
+                MapName::new(format!("two {}", "m".repeat(MapName::MAX_LEN - 6))).unwrap(),
+            ),
             ConsoleCmd::KickSlot(31),
             ConsoleCmd::KickName(KickName::new("k".repeat(KickName::MAX_LEN)).unwrap()),
             ConsoleCmd::NextMap,
@@ -1212,6 +1230,12 @@ mod tests {
         let line = ConsoleCmd::KickName(KickName::new("[CZ] Tomas").unwrap()).to_line();
         let parsed = parse_hosting_line(line.as_str()).unwrap();
         assert_eq!(parsed[0].args, [Token::Word("[CZ] Tomas".into())]);
+        for (map, wanted) in [("Alps3", "mapname Alps3"), ("My Map", "mapname \"My Map\"")] {
+            let line = ConsoleCmd::AddMap(MapName::new(map).unwrap()).to_line();
+            assert_eq!(line.as_str(), wanted);
+            let parsed = parse_hosting_line(line.as_str()).unwrap();
+            assert_eq!(parsed[0].args, [Token::Word(map.into())]);
+        }
         let line = ConsoleCmd::Set(NumericSetting::CoopLives, 7).to_line();
         assert_eq!(line.as_str(), "cooplives 7");
         assert_eq!(

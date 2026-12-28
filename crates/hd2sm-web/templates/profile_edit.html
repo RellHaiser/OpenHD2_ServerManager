@@ -119,7 +119,7 @@
         <ul class="catalog">
           {% for e in catalog %}<li data-style="{{ e.style }}"><button type="button" class="small" data-rot="add" data-map="{{ e.name }}">+ {{ e.name }}</button></li>{% endfor %}
         </ul>
-        <p class="hint" data-catalog-empty hidden>mpmaplist.txt lists no maps for this style.</p>
+        <p class="hint" data-catalog-empty hidden>This server has no maps for this style.</p>
         <div class="inline-row">
           <label>Add at random <input type="number" min="1" max="50" value="5" data-rot-count></label>
           <button type="button" class="small" data-rot="random">Add</button>

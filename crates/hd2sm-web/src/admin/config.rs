@@ -3,8 +3,8 @@
 //! on the server; a server the user may not see answers 404.
 //!
 //! - Profiles are checked with `hd2sm-core::rules` (errors refuse the save, warnings come back with it)
-//!   and against the server's `mpmaplist.txt` when it has one. Saving or activating the profile a running
-//!   server uses tells which changes were typed in live and which wait for a restart.
+//!   and against the server's maps (`crate::maps`) when it has an `mpmaplist.txt`. Saving or activating the
+//!   profile a running server uses tells which changes were typed in live and which wait for a restart.
 //! - Game passwords are never shown: a profile says only whether it has them. In a request, an absent or
 //!   empty password keeps the current one, a value replaces it, and `remove_password` /
 //!   `remove_admin_pass` clears it.
@@ -15,7 +15,7 @@
 //! |---|---|
 //! | `GET/POST /admin/api/servers/{slug}/profiles` | list, create |
 //! | `GET/PUT/DELETE …/profiles/{id}` · `POST …/profiles/{id}/activate` · `…/duplicate` `{name}` | |
-//! | `GET …/maps` | the map catalogue from `mpmaplist.txt`, by style |
+//! | `GET …/maps` | the map catalogue from `mpmaplist.txt` and OpenHD2's `maps.toml`, by style |
 //! | `GET …/settings` · `PATCH /admin/api/servers/{slug}` `{name, appeal_hint}` | |
 //! | `PUT …/announcements` · `PUT …/watchdog` · `POST …/schedules` · `DELETE …/schedules/{index}` | |
 
@@ -29,12 +29,10 @@ use axum::http::StatusCode;
 use hd2sm_core::config::{AnnounceMode, Announcements, CpuRunaway, CrashLoopLimit, WatchPolicy};
 use hd2sm_core::console::SessionName;
 use hd2sm_core::diff::diff_profiles;
-use hd2sm_core::maplist::{MapCatalog, parse_mpmaplist};
 use hd2sm_core::model::{ExeKind, Profile, ProfileField, ProfileId, Style};
 use hd2sm_core::rbac::Permission;
 use hd2sm_core::rules::{Issue, Severity, check_profile};
 use hd2sm_core::schedule::{RestartSchedule, ScheduleRule, Weekdays};
-use hd2sm_core::text::decode_cp1252;
 use hd2sm_store::{ProfileRecord, ServerRecord, StoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -43,6 +41,7 @@ use super::Admin;
 use super::servers::server_for;
 use super::session::{CurrentUser, SignedIn};
 use crate::error::{ApiError, ApiResult};
+use crate::maps::{self, ServerMaps};
 
 /// At most this many restart schedules per server.
 pub const SCHEDULES_MAX: usize = 10;
@@ -161,15 +160,11 @@ pub fn merge_profile(base: &Profile, body: Value) -> ApiResult<Profile> {
         .map_err(|e| ApiError::bad_request(format!("invalid profile: {e}")))
 }
 
-/// The server's map catalogue, if its game folder has an `mpmaplist.txt`.
-pub(crate) async fn catalog(server: &ServerRecord) -> Option<MapCatalog> {
-    let path = server.settings.game_dir.join("mpmaplist.txt");
-    tokio::task::spawn_blocking(move || std::fs::read(path).ok())
+/// The server's maps, if its game folder has an `mpmaplist.txt`.
+pub(crate) async fn server_maps(server: &ServerRecord) -> Option<ServerMaps> {
+    maps::of_folder(server.settings.game_dir.clone(), server.settings.exe)
         .await
-        .ok()
-        .flatten()
-        .map(|bytes| parse_mpmaplist(&decode_cp1252(&bytes)))
-        .filter(|catalog| catalog.total_maps() > 0)
+        .filter(|maps| maps.catalog.total_maps() > 0)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -180,17 +175,18 @@ pub struct IssueView {
 }
 
 /// The profile's problems; errors refuse the save.
-pub(crate) fn check(profile: &Profile, catalog: Option<&MapCatalog>) -> ApiResult<Vec<IssueView>> {
+pub(crate) fn check(profile: &Profile, maps: Option<&ServerMaps>) -> ApiResult<Vec<IssueView>> {
     let mut issues = check_profile(profile);
-    if let Some(catalog) = catalog {
-        for map in catalog.missing(profile.style, &profile.rotation) {
+    if let Some(maps) = maps {
+        for map in maps.catalog.missing(profile.style, &profile.rotation) {
             issues.push(Issue {
                 field: ProfileField::Rotation,
                 severity: Severity::Warning,
                 message: format!(
-                    "{} is not listed for {} in mpmaplist.txt",
+                    "{} is not listed for {} in {}",
                     map.as_str(),
-                    profile.style.display_name()
+                    profile.style.display_name(),
+                    maps.listed_in()
                 ),
             });
         }
@@ -325,7 +321,7 @@ pub async fn create_profile(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let server = configurable(&admin, &me, &slug).await?;
     let profile = merge_profile(&new_profile(&server), body)?;
-    let issues = check(&profile, catalog(&server).await.as_ref())?;
+    let issues = check(&profile, server_maps(&server).await.as_ref())?;
     let record = admin.store().create_profile(server.id, profile).await?;
     let server = admin.store().server(server.id).await?;
     admin
@@ -355,7 +351,7 @@ pub async fn update_profile(
     let server = configurable(&admin, &me, &slug).await?;
     let old = profile_of(&admin, &server, id).await?;
     let profile = merge_profile(&old.profile, body)?;
-    let issues = check(&profile, catalog(&server).await.as_ref())?;
+    let issues = check(&profile, server_maps(&server).await.as_ref())?;
     let record = admin.store().update_profile(old.id, profile).await?;
     let active = server.active_profile == Some(record.id);
     let effect = if active {
@@ -389,7 +385,7 @@ pub async fn activate_profile(
 ) -> ApiResult<Json<Value>> {
     let server = configurable(&admin, &me, &slug).await?;
     let record = profile_of(&admin, &server, id).await?;
-    check(&record.profile, catalog(&server).await.as_ref())?;
+    check(&record.profile, server_maps(&server).await.as_ref())?;
     let previous = match server.active_profile {
         Some(previous) => Some(admin.store().profile(previous).await?.profile),
         None => None,
@@ -471,20 +467,24 @@ pub async fn maps(
     Path(slug): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let server = configurable(&admin, &me, &slug).await?;
-    let catalog = catalog(&server).await;
+    let maps = server_maps(&server).await;
     let styles: BTreeMap<&str, Vec<String>> = Style::ALL
         .iter()
         .map(|style| {
-            let names = catalog
+            let names = maps
                 .as_ref()
-                .map(|c| c.maps(*style).iter().map(|m| m.name.clone()).collect())
+                .map(|m| {
+                    m.catalog
+                        .maps(*style)
+                        .iter()
+                        .map(|m| m.name.clone())
+                        .collect()
+                })
                 .unwrap_or_default();
             (style.keyword(), names)
         })
         .collect();
-    Ok(Json(
-        json!({ "found": catalog.is_some(), "styles": styles }),
-    ))
+    Ok(Json(json!({ "found": maps.is_some(), "styles": styles })))
 }
 
 pub async fn settings(
@@ -857,6 +857,7 @@ pub async fn remove_schedule(
 #[cfg(test)]
 mod tests {
     use hd2sm_core::console::{MapName, Password};
+    use hd2sm_core::maplist::parse_mpmaplist;
 
     use super::*;
 
@@ -917,12 +918,15 @@ mod tests {
         let error = check(&empty, None).unwrap_err();
         assert_eq!(error.code, Some("invalid_profile"));
         assert!(error.message.contains("rotation"), "{}", error.message);
-        let catalog = parse_mpmaplist(
-            r#"<GAMESTYLE type="HD2Multiplayer"><MAP name="Alps3" dir="x"/></GAMESTYLE>"#,
-        );
+        let maps = ServerMaps {
+            catalog: parse_mpmaplist(
+                r#"<GAMESTYLE type="HD2Multiplayer"><MAP name="Alps3" dir="x"/></GAMESTYLE>"#,
+            ),
+            ..ServerMaps::default()
+        };
         let mut unknown = base();
         unknown.rotation.push(MapName::new("Nowhere").unwrap());
-        let issues = check(&unknown, Some(&catalog)).unwrap();
+        let issues = check(&unknown, Some(&maps)).unwrap();
         assert!(issues.iter().any(|i| i.message.contains("Nowhere")));
     }
 }

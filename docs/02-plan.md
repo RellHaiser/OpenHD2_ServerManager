@@ -173,7 +173,8 @@ cooperative), `respawn_time` 3–5940, `spawn_protection` ≤ 15, `coop_lives` �
 clamp produce warnings, not errors. Strings sent to the console (`session_name`, passwords, map names) are
 validated types: printable ASCII, no `"`, not starting with a digit or `-` (the server would read a number),
 no leading/trailing spaces, and short enough that the whole console line stays ≤ 99 characters (the `exec`
-line limit). Map names are typed bare, so they also may not contain spaces or start with `>`.
+line limit). A map name with a space is typed in quotes (`mapname "My Village"`; mods for OpenHD2 have such
+names), any other bare, so it may not start with `>`. `%` is refused in map names (§8.5).
 
 ### 4.2 SQLite tables
 
@@ -542,8 +543,8 @@ Listing: `bans.view` lists every ban; without it, a user lists the bans of the s
    `game.old` is deleted), write the manifest. A rename that Windows refuses because a file inside is in use
    is retried for 5 s (a virus scanner may hold a file the server just wrote); if it still fails, `game.new`
    is removed and the server's folder is as it was.
-4. Read the instance's `mpmaplist.txt` and check every profile's rotation against it; missing maps are reported
-   with the build and on the Instance tab. A rebuild from the admin site is a job: the server is stopped first
+4. Read the instance's maps (`mpmaplist.txt`, and for OpenHD2's server §8.6) and check every profile's rotation
+   against them; missing maps are reported with the build and on the Instance tab. A rebuild from the admin site is a job: the server is stopped first
    if it runs and started again afterwards; starts are refused meanwhile.
 
 Protection: base files carry the read-only attribute (shared by all links), so a DS that tries to modify a
@@ -642,6 +643,30 @@ which only installation admins change. So a server may have its own (`server.con
   a server admin must not be able to corrupt the server's memory through this file.
 - **Going stale:** when the list it stands in for no longer has the stored hash, the tab says so and shows the
   maps that differ, per style. Nothing is merged.
+
+### 8.6 Maps that OpenHD2's mods add
+
+After `mpmaplist.txt`, OpenHD2's server (from 1.14; not its 1.12-compatible version) reads every
+`Tables\OpenHD2\maps.toml` it has: the one in its game folder and one in each archive in `Mods`. They add maps,
+change them and take them out, so hd2sm reads them too (`hd2sm_web::maps`), wherever it needs a server's maps:
+the rotation editor and its check, the reports of builds and mods, a new server's first profile, the Map list
+tab. The official servers read none of this, so on Windows only a server with the exe `openhd2` has it.
+
+- **Order** (`hd2sm_core::load_order`): `Mods\load_order.txt` as the game reads it, `+`, `-` and
+  `prefer_archives` too. The table highest in it counts, value by value.
+- **Archives** (`hd2sm_core::dta`): one file is read out of a `.dta` archive that has a blank key, as mods for
+  OpenHD2 are packed. Archives with a key are the game's own, which the server does not take from `Mods` either.
+  Sizes in an archive are not believed: a table is at most 16 MiB.
+- **Tables** (`hd2sm_core::map_tables`): only a map's name, folder and presence matter here. What the game leaves
+  out is left out here as well: a file that is not TOML as a whole, a new map without a folder. Those are
+  warnings on the Map list tab and with a build. Other mistakes the server writes into
+  `Tables\OpenHD2\errors.log`.
+- **Not changed:** the tables belong to the mods. The Map list tab shows what they add and take out.
+- hd2sm cannot tell OpenHD2's version from its program, so it takes the tables as read; the tab says from which
+  version on they are.
+
+The reading was compared with the game's own code (its `mp_map_list.cpp` and `rw_data`) on about 2,900 random
+game folders with loose and packed tables, right and wrong ones: the same maps in the same order in all.
 
 ---
 
@@ -855,7 +880,8 @@ Step 2f added the event stream, metrics and doctor routes; step 3a the player hi
 Since 6e the site creates servers (from a base install), changes a stopped server's port and deletes
 servers; the exe and a server's own game folder stay with the CLI.
 
-`GET/PUT/DELETE …/servers/{slug}/map-list` (`server.config`) is a server's own map list (§8.5).
+`GET/PUT/DELETE …/servers/{slug}/map-list` (`server.config`) is a server's own map list (§8.5); the answer also has what
+OpenHD2's tables make of it (§8.6).
 
 The sketch:
 
@@ -953,7 +979,8 @@ sign-in; Discord webhook notifications; player-facing vote-to-change-map; multi-
   the same profiles), hot-diff classification table, console tokenizer incl. injection cases (`"` in values,
   several commands per line), game clamps, `mpmaplist.txt` parser, ban matcher (name/IP/CIDR/Any/All,
   expiry edges with a fake clock), RBAC: an exhaustive role × permission × scope table, schedule maths.
-- **Fuzz**: query reply parser, `mpmaplist.txt` parser, console tokenizer, legacy config parser, zip validator.
+- **Fuzz**: query reply parser, `mpmaplist.txt` parser, OpenHD2's archives, map tables and load order, console
+  tokenizer, legacy config parser, zip validator.
 - **Integration** (Windows CI) with `tools/fake-ds`. Done for the host layer (`tools/fake-ds/tests/win_host.rs`):
   launch with the start script, console window found and retitled, typed lines arrive, player table read
   from process memory, status query, kick by slot, `asay`, `nextmap`, process counters, adoption (and refusal

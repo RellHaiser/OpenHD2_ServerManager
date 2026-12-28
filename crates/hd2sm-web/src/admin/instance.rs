@@ -92,7 +92,7 @@ pub struct InstanceView {
     pub job: Option<Job>,
     /// The folder the server runs from.
     pub game_dir: String,
-    /// Profile rotations with maps the game folder's `mpmaplist.txt` does not list.
+    /// What is wrong with the maps ([`map_warnings`]).
     pub map_warnings: Vec<String>,
     /// Files more than one mod provides (at most 200).
     pub conflicts: Vec<Conflict>,

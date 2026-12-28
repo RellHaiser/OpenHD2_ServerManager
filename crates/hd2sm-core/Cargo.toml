@@ -13,6 +13,8 @@ serde.workspace = true
 # Reading spectre's JSON configuration (`legacy::spectre`).
 serde_json.workspace = true
 thiserror.workspace = true
+# OpenHD2's tables (`map_tables`).
+toml.workspace = true
 
 [lints]
 workspace = true

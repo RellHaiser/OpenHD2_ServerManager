@@ -10,6 +10,9 @@
 //! mod's in every later rebuild; in the game folder it is always a file of its own, so the base install and
 //! other servers never change with it. The game reads the list when the server starts. Only a server with
 //! a built instance has a list of its own: hd2sm does not change folders it did not build.
+//!
+//! OpenHD2's server then reads its mods' `maps.toml` (`crate::maps`). What those add and take out is shown
+//! with the list, not changed here.
 
 use std::sync::Arc;
 
@@ -30,6 +33,7 @@ use super::config::configurable;
 use super::session::CurrentUser;
 use crate::error::{ApiError, ApiResult};
 use crate::instances::{Builder, InheritedList, InstanceError, map_warnings, same_or_inside};
+use crate::maps::{self, ServerMaps};
 
 /// The largest request: the list itself may be 1 MB, and JSON escapes its quotes and line ends.
 pub const BODY_MAX: usize = 3 * 1024 * 1024;
@@ -50,6 +54,21 @@ pub struct StyleChange {
     pub only_there: Vec<String>,
 }
 
+/// What OpenHD2's tables make of the list.
+#[derive(Debug, Clone, Serialize)]
+pub struct TablesView {
+    /// Whose they are, the highest first.
+    pub from: Vec<String>,
+    pub changes: Vec<TableChange>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TableChange {
+    pub style: &'static str,
+    pub added: Vec<String>,
+    pub taken_out: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct MapListView {
     /// The server has a list of its own.
@@ -57,6 +76,8 @@ pub struct MapListView {
     /// The list in use: the server's own, else the one in its game folder.
     pub text: String,
     pub maps: Vec<StyleMaps>,
+    /// Only on a server that has such tables and reads them.
+    pub tables: Option<TablesView>,
     pub updated_by: Option<String>,
     pub updated_at: Option<Timestamp>,
     /// Where the list comes from without one of the server's own ("the base install", "cmp 2.4.8").
@@ -69,7 +90,7 @@ pub struct MapListView {
     pub in_place: bool,
     /// Why it cannot be changed, if so.
     pub locked: Option<String>,
-    /// Profile rotations with maps the list lacks.
+    /// What is wrong in the tables, and profile rotations with maps that neither they nor the list have.
     pub map_warnings: Vec<String>,
 }
 
@@ -81,6 +102,28 @@ fn counts(catalog: &MapCatalog) -> Vec<StyleMaps> {
             count: catalog.maps(*style).len(),
         })
         .collect()
+}
+
+/// What the tables in the server's game folder make of its list.
+async fn tables(server: &ServerRecord, list: &MapCatalog) -> Option<TablesView> {
+    let (folder, exe) = (server.settings.game_dir.clone(), server.settings.exe);
+    let before = list.clone();
+    let ServerMaps {
+        catalog,
+        tables: from,
+        ..
+    } = tokio::task::spawn_blocking(move || maps::with_tables(before, &folder, exe))
+        .await
+        .ok()?;
+    let changes = catalog_changes(&catalog, list)
+        .into_iter()
+        .map(|(style, added, taken_out)| TableChange {
+            style,
+            added,
+            taken_out,
+        })
+        .collect();
+    (!from.is_empty()).then_some(TablesView { from, changes })
 }
 
 fn failed(error: InstanceError) -> ApiError {
@@ -158,6 +201,7 @@ pub(crate) async fn view(admin: &Admin, server: &ServerRecord) -> ApiResult<MapL
     Ok(MapListView {
         own: own.is_some(),
         maps: counts(&catalog),
+        tables: tables(server, &catalog).await,
         in_place: match &own {
             Some(own) => placed.as_deref() == Some(encode_cp1252(&own.text).as_slice()),
             None => true,

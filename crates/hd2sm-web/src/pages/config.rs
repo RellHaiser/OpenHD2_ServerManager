@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use super::{PageMeta, Viewer, error_page, render};
 use crate::admin::Admin;
-use crate::admin::config::{IssueView, catalog, check, configurable};
+use crate::admin::config::{IssueView, check, configurable, server_maps};
 use crate::admin::session::SignedIn;
 use crate::error::ApiError;
 
@@ -212,7 +212,7 @@ async fn edit_page(
     id: Option<i64>,
     profile: &Profile,
 ) -> ProfileEditPage {
-    let catalog = catalog(server).await;
+    let maps = server_maps(server).await;
     let whitelist_count = admin
         .store()
         .whitelist(server.id)
@@ -220,7 +220,7 @@ async fn edit_page(
         .map(|w| w.len())
         .unwrap_or_default();
     let issues = if id.is_some() {
-        check(profile, catalog.as_ref()).unwrap_or_default()
+        check(profile, maps.as_ref()).unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -379,13 +379,13 @@ async fn edit_page(
             .clan
             .as_ref()
             .map_or(hd2sm_core::access::CLAN_GRACE_DEFAULT, |c| c.grace_seconds),
-        catalog_found: catalog.is_some(),
-        catalog: catalog
-            .map(|c| {
+        catalog_found: maps.is_some(),
+        catalog: maps
+            .map(|maps| {
                 Style::ALL
                     .iter()
                     .flat_map(|style| {
-                        c.maps(*style).iter().map(|m| CatalogEntry {
+                        maps.catalog.maps(*style).iter().map(|m| CatalogEntry {
                             style: key(*style),
                             name: m.name.clone(),
                         })

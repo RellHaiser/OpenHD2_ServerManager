@@ -68,7 +68,8 @@ fn profiles_map_values_and_note_what_changed() {
     main.coop_lives = Some(-1);
     main.friendly_fire = Some(false);
     main.password = "letmein1".into();
-    main.maps.push("Bad map".into());
+    main.maps.push("Bad% map".into());
+    main.maps.push("Good map".into());
     main.maps.push("<teamplay>".into());
     main.auto_kick = true;
     main.clan_tag = "=XX=".into();
@@ -103,7 +104,7 @@ fn profiles_map_values_and_note_what_changed() {
     assert!(p.password.is_some());
     assert_eq!(
         p.rotation.iter().map(MapName::as_str).collect::<Vec<_>>(),
-        ["Alps3", "Africa1"]
+        ["Alps3", "Africa1", "Good map"]
     );
     let clan = p.clan.as_ref().unwrap();
     assert_eq!((clan.tag.as_str(), clan.side), ("=XX=", Side::Allied));
@@ -114,7 +115,7 @@ fn profiles_map_values_and_note_what_changed() {
     let warnings = texts(&plan, NoteLevel::Warning);
     for expected in [
         "domain local",
-        "Bad map",
+        "Bad% map",
         "map list heading",
         "clan mode imported",
     ] {

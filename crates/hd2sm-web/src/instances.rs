@@ -6,7 +6,7 @@
 //! volumes allow (base installs and mod files are read-only, so a server cannot change them through a
 //! link), copies elsewhere. The new folder is checked file by file against what was recorded, swapped in
 //! for the old one, described in `instance.json`, and the server is moved to it. Afterwards every profile's
-//! rotation is checked against the new `mpmaplist.txt`.
+//! rotation is checked against the maps it has now ([`crate::maps`]).
 //!
 //! Callers make sure the server is stopped: the CLI refuses otherwise, the admin site's rebuild job stops
 //! it first and starts it again afterwards.
@@ -18,15 +18,16 @@ use hd2sm_core::instance::{
     MANIFEST_FILE, MANIFEST_FORMAT, Manifest, ManifestBase, ModRef, exe_kind_of, plan_files,
     total_bytes,
 };
-use hd2sm_core::maplist::parse_mpmaplist;
 use hd2sm_core::maplist_check::MAP_LIST_FILE;
 use hd2sm_core::mods::MOD_FILES_DIR;
-use hd2sm_core::text::{decode_cp1252, encode_cp1252};
+use hd2sm_core::text::encode_cp1252;
 use hd2sm_store::{InstanceRecord, NewInstance, ServerRecord, Store, StoreError};
 use hd2sm_win::exe_profile::to_hex;
 use hd2sm_win::instances::{self as builder, BuildError, Placement, Source, join};
 use jiff::Timestamp;
 use sha2::{Digest, Sha256};
+
+use crate::maps;
 
 #[derive(Debug, thiserror::Error)]
 pub enum InstanceError {
@@ -68,7 +69,7 @@ pub struct BuildReport {
     pub manifest: Manifest,
     /// How files were placed when not all as links ("copying: …").
     pub notes: Vec<String>,
-    /// Profile rotations with maps the new `mpmaplist.txt` does not list.
+    /// See [`map_warnings`].
     pub map_warnings: Vec<String>,
     /// The game folder the server ran from before.
     pub previous_game_dir: PathBuf,
@@ -501,34 +502,31 @@ fn write_manifest(dir: &Path, manifest: &Manifest) -> std::io::Result<()> {
     std::fs::rename(&temporary, dir.join(MANIFEST_FILE))
 }
 
-/// Each profile of the server whose rotation has maps the game folder's `mpmaplist.txt` does not list.
+/// What is wrong in the map tables of the game folder's mods, and each profile of the server whose rotation
+/// has maps that the folder does not list.
 pub async fn map_warnings(
     store: &Store,
     server: &ServerRecord,
     game_dir: &Path,
 ) -> Result<Vec<String>, StoreError> {
-    let path = game_dir.join("mpmaplist.txt");
-    let Some(catalog) = tokio::task::spawn_blocking(move || std::fs::read(path).ok())
-        .await
-        .ok()
-        .flatten()
-        .map(|bytes| parse_mpmaplist(&decode_cp1252(&bytes)))
-    else {
+    let Some(maps) = maps::of_folder(game_dir.to_path_buf(), server.settings.exe).await else {
         return Ok(vec![
             "the game folder has no mpmaplist.txt: rotations cannot be checked".into(),
         ]);
     };
-    let mut warnings = Vec::new();
+    let listed_in = maps.listed_in();
+    let mut warnings = maps.problems;
     for record in store.profiles(server.id).await? {
         let profile = &record.profile;
-        let missing: Vec<&str> = catalog
+        let missing: Vec<&str> = maps
+            .catalog
             .missing(profile.style, &profile.rotation)
             .into_iter()
             .map(|m| m.as_str())
             .collect();
         if !missing.is_empty() {
             warnings.push(format!(
-                "profile {}: {} not in mpmaplist.txt",
+                "profile {}: {} not in {listed_in}",
                 profile.name,
                 missing.join(", ")
             ));

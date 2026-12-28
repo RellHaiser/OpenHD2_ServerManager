@@ -297,7 +297,7 @@ before hd2sm turned knife takedowns, the simulation fixes, climbing onto vehicle
 what they have. Turning the compass, climbing or matching mods on or off reaches a running server at once; the
 others, and going back to `server`, take effect at its next restart. Typed in the console without a value,
 each command shows what the server uses. Only soldiers who carry a compass see it, so the map has to allow
-it: item 9 in the map's `ALLOWEDITEMS` in `mpmaplist.txt`.
+it: item 9 in the map's `ALLOWEDITEMS` in `mpmaplist.txt`, or in a mod's `maps.toml` (section 6).
 
 The **simulation fixes** change AI, vehicles, physics and timing, which the server and each player's game
 compute for themselves, so all of them need the same setting. OpenHD2 tells its players the server's, and
@@ -332,6 +332,9 @@ climbing, and no tables are checked.
   after.
 - **What players need:** `--client` says what to download: nothing, the same files, a zip of their own,
   or a link. The public site offers it.
+- **Mods for OpenHD2** can be `.dta` archives that belong into the game's `Mods` folder. Put them into the zip
+  with that folder, as `Mods/Village.dta`. The server reads all archives there, in the order of
+  `Mods/load_order.txt` if there is one.
 
 **The map list.** `mpmaplist.txt` says which maps a server knows, with their equipment and objectives. A
 server gets it from its base install, or from the last of its mods that has one. A server's
@@ -350,6 +353,22 @@ rights are needed.
   maps differ; saving again, or going back to the other list, settles it.
 - **Servers without an instance** (imported ones that run from their old game folder) need one first:
   hd2sm does not change folders it did not build.
+
+**Maps from mods for OpenHD2.** OpenHD2's server has a second place for maps, so that mods need no list of
+their own: after `mpmaplist.txt` it reads the file `Tables\OpenHD2\maps.toml` of its game folder and of each
+archive in `Mods`. These add maps, change them or take them out (OpenHD2's `docs/Data_Tables.md` says how).
+
+- **In hd2sm** these maps are offered for rotations like the others, and a rotation with one gets no warning. The
+  Map list tab shows which tables a server has and which maps they add and take out. They are changed in the
+  mod, not there. If a table or an archive cannot be read, the tab says so.
+- **Needs OpenHD2 1.14 or later.** Older versions and the 1.12-compatible version do not read these files, and
+  hd2sm cannot tell: there such a map is offered, but the server does not know it. On Windows the server's
+  program also has to be OpenHD2 (`--exe openhd2`); the official servers do not read them.
+- **Pack the table into the mod's archive.** Two mods that both bring the loose file
+  `Tables/OpenHD2/maps.toml` replace each other's, as with any file: only the last one's maps are there. The
+  tables in archives all count.
+- **Names may have spaces**, as in `My Village`, but no `%` and no quotation marks, and they may not start with a
+  digit or `-`: the server's console could not take them.
 
 ## 7. The public site
 

@@ -10,7 +10,8 @@
 //! The folder holds the game's `.dta` archives as real files (not symbolic links), `mpmaplist.txt`, and
 //! the port's server under the name hd2sm starts ([`ExeKind::exe_file_name`]): on Windows its
 //! `OpenHD2DS.exe`, with `LS3DRF.dll` and `rw_data.dll`; on Linux and
-//! FreeBSD `OpenHD2DS` as it is packaged, with `libls3drf.so` and `librw_data.so`. The test writes
+//! FreeBSD `OpenHD2DS` as it is packaged, with `libls3drf.so` and `librw_data.so`. `HD2SM_PORT_SECOND_MAP`
+//! names another second map, such as one from a mod's `maps.toml`. The test writes
 //! hd2sm's start script and token file into it. The server is local (`domain local`), so nothing is
 //! announced to a master server.
 
@@ -81,6 +82,10 @@ const SERVER: ServerId = ServerId(1);
 const SESSION: &str = "hd2sm port test";
 const FIRST_MAP: &str = "Africa1";
 const SECOND_MAP: &str = "Africa3";
+
+fn second_map() -> String {
+    std::env::var("HD2SM_PORT_SECOND_MAP").unwrap_or_else(|_| SECOND_MAP.into())
+}
 
 fn request(port: u16, line: &str) -> serde_json::Value {
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
@@ -189,7 +194,7 @@ async fn manages_the_port_over_the_management_protocol() {
         Style::Objectives,
         vec![
             MapName::new(FIRST_MAP).unwrap(),
-            MapName::new(SECOND_MAP).unwrap(),
+            MapName::new(second_map()).unwrap(),
         ],
     );
     profile.domain = Domain::Local;
@@ -276,7 +281,7 @@ async fn manages_the_port_over_the_management_protocol() {
         .unwrap();
     supervisor.send(SERVER, Command::NextMap).unwrap();
     until("the next map", &mut watch, &snapshots, |s| {
-        (s.status.as_ref()?.map == SECOND_MAP).then_some(())
+        (s.status.as_ref()?.map == second_map()).then_some(())
     })
     .await;
     assert_eq!(snapshots.borrow().state, ServerState::Running);
@@ -312,7 +317,11 @@ async fn manages_the_port_over_the_management_protocol() {
             .flatten()
     })
     .await;
-    assert_eq!(status.map, SECOND_MAP, "the same server, still on its map");
+    assert_eq!(
+        status.map,
+        second_map(),
+        "the same server, still on its map"
+    );
     assert_eq!(snapshots.borrow().pid, Some(record.pid));
     assert!(
         !watch

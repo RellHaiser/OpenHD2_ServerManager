@@ -16,8 +16,8 @@ Besides the reading:
   `deny.toml` (an unmaintained build-time dependency of askama) is unchanged.
 - Fuzz-style tests in the normal suite feed random and mutated input to every parser that reads
   outside data. They use a seeded generator, so a failure repeats, and need no new dependency:
-  - `hd2sm-core/tests/fuzz.rs`: console lines, typed admin lines and `asay` text, `mpmaplist.txt`, both
-    legacy configs, mod entry paths, public descriptions;
+  - `hd2sm-core/tests/fuzz.rs`: console lines, typed admin lines and `asay` text, `mpmaplist.txt`,
+    OpenHD2's mod archives, map tables and load order, both legacy configs, mod entry paths, public descriptions;
   - `hd2sm-query/tests/fuzz.rs`: the UDP status reply, with a round trip;
   - `hd2sm-win/tests/fuzz_zip.rs`: mutated zips, 15 hostile entry names, a case collision, executable
     content and a zip bomb, checking that nothing lands outside the folder and the limits hold.
